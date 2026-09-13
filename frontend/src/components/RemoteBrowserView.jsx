@@ -9,6 +9,7 @@ export default function RemoteBrowserView({ onStatus }) {
   const imgRef = useRef(null);
   const wsRef = useRef(null);
   const lastMoveSentRef = useRef(0);
+  const keyboardInputRef = useRef(null);
   const [frameUrl, setFrameUrl] = useState(null);
   const [status, setStatus] = useState("connecting");
   const [focused, setFocused] = useState(false);
@@ -30,6 +31,7 @@ export default function RemoteBrowserView({ onStatus }) {
     // retrying forever against a backend that dies on launch just keeps it down.
     let retryDelayMs = 2000;
     let retriesLeft = MAX_RETRIES;
+    let activeWs = null;
 
     function scheduleRetry() {
       if (closed) return;
@@ -50,20 +52,31 @@ export default function RemoteBrowserView({ onStatus }) {
         const { data } = await api.post("/browser/session");
         if (closed) return;
         const ws = new WebSocket(`${wsBase}${data.wsPath}`);
+        // Two connects can be in flight at once (a retry, or StrictMode mounting
+        // twice). Every handler below therefore ignores anything from a socket
+        // that is no longer the current one, so a superseded connection can't
+        // clobber the live one's state — or leave input being sent into it.
+        activeWs = ws;
         wsRef.current = ws;
 
         ws.onopen = () => {
+          if (wsRef.current !== ws) return;
           retryDelayMs = 2000;
           retriesLeft = MAX_RETRIES;
           setStatus("connected");
         };
         ws.onclose = () => {
+          if (wsRef.current !== ws) return;
           setFrameUrl(null);
           setFocused(false);
           scheduleRetry();
         };
-        ws.onerror = () => setStatus("error");
+        ws.onerror = () => {
+          if (wsRef.current !== ws) return;
+          setStatus("error");
+        };
         ws.onmessage = (event) => {
+          if (wsRef.current !== ws) return;
           const msg = JSON.parse(event.data);
           if (msg.type === "frame") {
             setFrameUrl(`data:image/jpeg;base64,${msg.data}`);
@@ -82,7 +95,10 @@ export default function RemoteBrowserView({ onStatus }) {
     return () => {
       closed = true;
       clearTimeout(retryTimer);
-      wsRef.current?.close();
+      // Close the socket this run opened — not whatever wsRef happens to point at,
+      // which may belong to a newer connection that is still in use.
+      activeWs?.close();
+      if (wsRef.current === activeWs) wsRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
@@ -101,11 +117,11 @@ export default function RemoteBrowserView({ onStatus }) {
     };
   }
 
-  function handleMouseMove(e) {
+  function handlePointerMove(e) {
     const rect = imgRef.current.getBoundingClientRect();
     // Update the local cursor overlay on every event — instant, no network round trip.
-    // Skipped on touch devices: taps synthesize a mousemove at the tap point, which would
-    // otherwise leave a stray cursor icon on screen with no real mouse to move it away.
+    // Skipped on touch devices: a tap still reports a position, which would otherwise
+    // leave a stray cursor icon on screen with no real mouse to move it away.
     if (!isTouch) {
       setCursor({
         xPct: ((e.clientX - rect.left) / rect.width) * 100,
@@ -121,13 +137,21 @@ export default function RemoteBrowserView({ onStatus }) {
     send({ type: "mousemove", ...toViewportCoords(e) });
   }
 
-  function handleMouseDown(e) {
+  function handlePointerDown(e) {
+    // Suppress the compatibility mouse events this would otherwise generate: their
+    // default action moves focus to the <img>, which isn't focusable, so focus
+    // lands on the body and the keyboard input we focus just below loses it again.
+    e.preventDefault();
     send({ type: "mousedown", ...toViewportCoords(e), button: "left" });
     setPressed(true);
-    setFocused(true);
+    // Focusing a real input is what makes typing work at all: a touch device only
+    // raises its on-screen keyboard for a genuinely focusable field, and there is
+    // otherwise nothing here but an <img>. It has to happen inside the gesture
+    // handler — iOS ignores focus() called later.
+    keyboardInputRef.current?.focus();
   }
 
-  function handleMouseUp(e) {
+  function handlePointerUp(e) {
     send({ type: "mouseup", ...toViewportCoords(e), button: "left" });
     setPressed(false);
   }
@@ -136,26 +160,22 @@ export default function RemoteBrowserView({ onStatus }) {
     send({ type: "wheel", deltaX: e.deltaX, deltaY: e.deltaY });
   }
 
-  useEffect(() => {
-    if (!focused) return undefined;
+  // Typed characters go over as text rather than as synthesised key presses, so
+  // that on-screen keyboards, autocomplete and pasting all arrive intact. Keys
+  // that don't produce text (Enter, Backspace, arrows...) still go as key events,
+  // since the remote page needs those as real keystrokes.
+  function handleInput(e) {
+    const text = e.target.value;
+    e.target.value = "";
+    if (text) send({ type: "insertText", text });
+  }
 
-    function handleKeyDown(e) {
-      e.preventDefault();
-      send({ type: "keydown", key: e.key });
-    }
-    function handleKeyUp(e) {
-      e.preventDefault();
-      send({ type: "keyup", key: e.key });
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focused]);
+  function handleKeyDown(e) {
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+    e.preventDefault();
+    send({ type: "keydown", key: e.key });
+    send({ type: "keyup", key: e.key });
+  }
 
   return (
     <div className="space-y-2">
@@ -170,22 +190,34 @@ export default function RemoteBrowserView({ onStatus }) {
         embedded browser sessions as a security measure, regardless of who's actually typing.
       </div>
 
-      <div
-        className="relative w-full aspect-[16/10] bg-black rounded-xl overflow-hidden border border-white/10"
-        tabIndex={-1}
-        onBlur={() => setFocused(false)}
-      >
+      <div className="relative w-full aspect-[16/10] bg-black rounded-xl overflow-hidden border border-white/10">
+        <input
+          ref={keyboardInputRef}
+          type="text"
+          inputMode="text"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          aria-label="Keyboard input for the live LinkedIn view"
+          className="absolute inset-0 w-full h-full opacity-0 pointer-events-none"
+          onInput={handleInput}
+          onKeyDown={handleKeyDown}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+        />
+
         {frameUrl ? (
           <img
             ref={imgRef}
             src={frameUrl}
             alt="LinkedIn live view"
-            className="w-full h-full select-none cursor-none"
+            className="w-full h-full select-none cursor-none touch-none"
             draggable={false}
-            onMouseMove={handleMouseMove}
-            onMouseDown={handleMouseDown}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={() => setCursor(null)}
+            onPointerMove={handlePointerMove}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={() => setCursor(null)}
             onWheel={handleWheel}
           />
         ) : (

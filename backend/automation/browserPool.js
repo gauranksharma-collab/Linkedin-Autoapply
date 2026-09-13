@@ -2,8 +2,16 @@ const path = require("path");
 const { chromium } = require("playwright");
 const { BROWSER_PROFILES_DIR } = require("../config/paths");
 
-const IDLE_TIMEOUT_MS = 25 * 60 * 1000;
-const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+// A resident Chromium is the single largest thing in this process, so it is
+// released quickly once nobody is watching and no run is in flight, rather than
+// idling for tens of minutes and leaving nothing for the next launch.
+const IDLE_TIMEOUT_MS = 3 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 60 * 1000;
+
+// One browser at a time, process-wide. Each context costs several hundred MB, so
+// a second concurrent launch is what pushes a small instance into an OOM kill —
+// and that kills the API along with it, not just the run that asked for it.
+const MAX_CONCURRENT_CONTEXTS = 1;
 
 // userId -> { context, page, viewerCount, lastActivity, runnerActive }
 const pool = new Map();
@@ -23,7 +31,6 @@ const CONTAINER_CHROMIUM_ARGS = [
   "--disable-sync",
   "--mute-audio",
   "--no-first-run",
-  "--js-flags=--max-old-space-size=256",
 ];
 
 async function launchContext(userId) {
@@ -38,6 +45,14 @@ async function launchContext(userId) {
 async function getOrLaunchContext(userId) {
   let entry = pool.get(userId);
   if (entry) return entry;
+
+  while (pool.size >= MAX_CONCURRENT_CONTEXTS) {
+    const idleUserId = [...pool].find(([, e]) => e.viewerCount === 0 && !e.runnerActive)?.[0];
+    if (!idleUserId) {
+      throw new Error("Another browser session is currently active — try again in a moment");
+    }
+    await closeContext(idleUserId);
+  }
 
   const context = await launchContext(userId);
   entry = { context, page: null, viewerCount: 0, lastActivity: Date.now(), runnerActive: false };
