@@ -3,6 +3,7 @@ import { api, wsBase } from "../api/client";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const MOUSEMOVE_THROTTLE_MS = 30;
+const MAX_RETRIES = 4;
 
 export default function RemoteBrowserView({ onStatus }) {
   const imgRef = useRef(null);
@@ -16,16 +17,31 @@ export default function RemoteBrowserView({ onStatus }) {
   const [isTouch] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
   );
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let closed = false;
     let retryTimer = null;
 
-    // The backend can drop the connection out from under us — e.g. Render's free
-    // tier spinning the service down after idling — so a stale, unrecoverable "closed"
+    // The backend can drop the connection out from under us, so a stale "closed"
     // state would otherwise look identical to the UI just being broken. Retry with
-    // backoff instead of leaving the user stuck on a frozen last frame.
+    // backoff rather than leaving the user on a frozen last frame — but give up
+    // after a few tries: every reconnect relaunches a browser server-side, so
+    // retrying forever against a backend that dies on launch just keeps it down.
     let retryDelayMs = 2000;
+    let retriesLeft = MAX_RETRIES;
+
+    function scheduleRetry() {
+      if (closed) return;
+      if (retriesLeft <= 0) {
+        setStatus("failed");
+        return;
+      }
+      retriesLeft -= 1;
+      setStatus("reconnecting");
+      retryTimer = setTimeout(connect, retryDelayMs);
+      retryDelayMs = Math.min(retryDelayMs * 2, 15000);
+    }
 
     async function connect() {
       if (closed) return;
@@ -38,15 +54,13 @@ export default function RemoteBrowserView({ onStatus }) {
 
         ws.onopen = () => {
           retryDelayMs = 2000;
+          retriesLeft = MAX_RETRIES;
           setStatus("connected");
         };
         ws.onclose = () => {
-          setStatus("reconnecting");
           setFrameUrl(null);
           setFocused(false);
-          if (closed) return;
-          retryTimer = setTimeout(connect, retryDelayMs);
-          retryDelayMs = Math.min(retryDelayMs * 2, 15000);
+          scheduleRetry();
         };
         ws.onerror = () => setStatus("error");
         ws.onmessage = (event) => {
@@ -60,10 +74,7 @@ export default function RemoteBrowserView({ onStatus }) {
           }
         };
       } catch {
-        setStatus("reconnecting");
-        if (closed) return;
-        retryTimer = setTimeout(connect, retryDelayMs);
-        retryDelayMs = Math.min(retryDelayMs * 2, 15000);
+        scheduleRetry();
       }
     }
 
@@ -74,7 +85,7 @@ export default function RemoteBrowserView({ onStatus }) {
       wsRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
   function send(payload) {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -178,10 +189,25 @@ export default function RemoteBrowserView({ onStatus }) {
             onWheel={handleWheel}
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-white/40 text-sm text-center px-6">
-            {status === "reconnecting"
-              ? "Connection dropped — reconnecting... (the server may be waking up, this can take a bit)"
-              : "Connecting to your browser session..."}
+          <div className="w-full h-full flex flex-col gap-3 items-center justify-center text-white/40 text-sm text-center px-6">
+            {status === "failed" ? (
+              <>
+                <span>
+                  Couldn't keep a browser session open. The server may be out of memory or
+                  restarting — wait a moment, then try again.
+                </span>
+                <button
+                  onClick={() => setAttempt((n) => n + 1)}
+                  className="rounded-lg bg-white/10 hover:bg-white/20 transition-colors px-4 py-2 text-sm font-medium text-white"
+                >
+                  Retry
+                </button>
+              </>
+            ) : status === "reconnecting" ? (
+              <span>Connection dropped — reconnecting... (the server may be waking up, this can take a bit)</span>
+            ) : (
+              <span>Connecting to your browser session...</span>
+            )}
           </div>
         )}
 

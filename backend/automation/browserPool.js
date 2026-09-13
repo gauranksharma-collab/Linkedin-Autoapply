@@ -8,11 +8,30 @@ const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 // userId -> { context, page, viewerCount, lastActivity, runnerActive }
 const pool = new Map();
 
+// Chromium's defaults assume a desktop: it maps /dev/shm for shared memory (only
+// ~64MB in a container, so it crashes once that fills), keeps a GPU process and
+// background services alive, and lets each renderer grow a large V8 heap. On a
+// small instance that adds up to an OOM kill of the whole container the moment a
+// heavy page like LinkedIn loads, which takes the API down with it.
+const CONTAINER_CHROMIUM_ARGS = [
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+  "--disable-extensions",
+  "--disable-background-networking",
+  "--disable-backgrounding-occluded-windows",
+  "--disable-renderer-backgrounding",
+  "--disable-sync",
+  "--mute-audio",
+  "--no-first-run",
+  "--js-flags=--max-old-space-size=256",
+];
+
 async function launchContext(userId) {
   const profileDir = path.join(BROWSER_PROFILES_DIR, userId);
   return chromium.launchPersistentContext(profileDir, {
     headless: true,
     viewport: { width: 1280, height: 800 },
+    args: CONTAINER_CHROMIUM_ARGS,
   });
 }
 
