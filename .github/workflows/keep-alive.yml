@@ -10,4 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping backend health endpoint
-        run: curl -sf https://linkedin-autoapply.onrender.com/api/health || echo "Ping failed — backend may be waking up or hibernating"
+        run: |
+          curl -sf \
+            -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36" \
+            -H "Accept: application/json, text/plain, */*" \
+            https://linkedin-autoapply.onrender.com/api/health \
+            || echo "Ping failed — backend may be waking up or hibernating"
