@@ -19,16 +19,35 @@ export default function RemoteBrowserView({ onStatus }) {
 
   useEffect(() => {
     let closed = false;
+    let retryTimer = null;
+
+    // The backend can drop the connection out from under us — e.g. Render's free
+    // tier spinning the service down after idling — so a stale, unrecoverable "closed"
+    // state would otherwise look identical to the UI just being broken. Retry with
+    // backoff instead of leaving the user stuck on a frozen last frame.
+    let retryDelayMs = 2000;
 
     async function connect() {
+      if (closed) return;
+      setStatus((s) => (s === "connected" ? s : "connecting"));
       try {
         const { data } = await api.post("/browser/session");
         if (closed) return;
         const ws = new WebSocket(`${wsBase}${data.wsPath}`);
         wsRef.current = ws;
 
-        ws.onopen = () => setStatus("connected");
-        ws.onclose = () => setStatus("closed");
+        ws.onopen = () => {
+          retryDelayMs = 2000;
+          setStatus("connected");
+        };
+        ws.onclose = () => {
+          setStatus("reconnecting");
+          setFrameUrl(null);
+          setFocused(false);
+          if (closed) return;
+          retryTimer = setTimeout(connect, retryDelayMs);
+          retryDelayMs = Math.min(retryDelayMs * 2, 15000);
+        };
         ws.onerror = () => setStatus("error");
         ws.onmessage = (event) => {
           const msg = JSON.parse(event.data);
@@ -41,13 +60,17 @@ export default function RemoteBrowserView({ onStatus }) {
           }
         };
       } catch {
-        setStatus("failed to start session");
+        setStatus("reconnecting");
+        if (closed) return;
+        retryTimer = setTimeout(connect, retryDelayMs);
+        retryDelayMs = Math.min(retryDelayMs * 2, 15000);
       }
     }
 
     connect();
     return () => {
       closed = true;
+      clearTimeout(retryTimer);
       wsRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -155,8 +178,10 @@ export default function RemoteBrowserView({ onStatus }) {
             onWheel={handleWheel}
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-white/40 text-sm">
-            Connecting to your browser session...
+          <div className="w-full h-full flex items-center justify-center text-white/40 text-sm text-center px-6">
+            {status === "reconnecting"
+              ? "Connection dropped — reconnecting... (the server may be waking up, this can take a bit)"
+              : "Connecting to your browser session..."}
           </div>
         )}
 
