@@ -110,6 +110,32 @@ function isActive(userId) {
   return pool.has(userId);
 }
 
+// Every piece of automation for a user drives the same single page, so two of
+// them at once (the runner plus a "Confirm & submit" click) would trample each
+// other's navigation. This serialises them per user.
+const locks = new Map(); // userId -> Promise tail
+
+async function withLock(userId, fn) {
+  const previous = locks.get(userId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  locks.set(userId, tail);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(userId) === tail) locks.delete(userId);
+  }
+}
+
+function isLocked(userId) {
+  return locks.has(userId);
+}
+
 setInterval(() => {
   const now = Date.now();
   for (const [userId, entry] of pool) {
@@ -127,4 +153,6 @@ module.exports = {
   setRunnerActive,
   closeContext,
   isActive,
+  withLock,
+  isLocked,
 };

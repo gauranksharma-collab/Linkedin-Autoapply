@@ -8,7 +8,7 @@ router.use(requireAuth);
 
 router.get("/", async (req, res, next) => {
   try {
-    const entries = await QuestionBankEntry.find({ userId: req.userId }).sort({ times_used: -1 });
+    const entries = await QuestionBankEntry.find({ userId: req.userId }).sort({ updatedAt: -1 });
     res.json(entries);
   } catch (err) {
     next(err);
@@ -19,7 +19,7 @@ router.post("/", async (req, res, next) => {
   try {
     const { question, answer, inputType } = req.body;
     if (!question || !answer) return res.status(400).json({ error: "question and answer are required" });
-    const entry = await saveAnswer(req.userId, question, answer, inputType);
+    const entry = await saveAnswer(req.userId, String(question).trim(), String(answer).trim(), inputType || "text", "user");
     res.status(201).json(entry);
   } catch (err) {
     next(err);
@@ -29,9 +29,12 @@ router.post("/", async (req, res, next) => {
 router.put("/:id", async (req, res, next) => {
   try {
     const { answer } = req.body;
+    if (answer === undefined || String(answer).trim() === "") {
+      return res.status(400).json({ error: "answer is required" });
+    }
     const entry = await QuestionBankEntry.findOneAndUpdate(
       { _id: req.params.id, userId: req.userId },
-      { $set: { answer } },
+      { $set: { answer: String(answer).trim(), source: "user" } },
       { new: true }
     );
     if (!entry) return res.status(404).json({ error: "Entry not found" });

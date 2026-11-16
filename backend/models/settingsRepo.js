@@ -26,6 +26,7 @@ async function set(userId, key, value) {
 }
 
 async function setMany(userId, updates) {
+  if (!updates || Object.keys(updates).length === 0) return getAll(userId);
   const doc = await Settings.findOneAndUpdate(
     { userId },
     { $set: updates },

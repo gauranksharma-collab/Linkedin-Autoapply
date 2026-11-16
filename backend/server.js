@@ -15,7 +15,7 @@ const scheduler = require("./automation/scheduler");
 const app = express();
 
 app.use(cors({ origin: process.env.FRONTEND_ORIGIN || true }));
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/profile", require("./routes/profile"));
@@ -26,6 +26,7 @@ app.use("/api/applications", require("./routes/applications"));
 app.use("/api/question-bank", require("./routes/questionBank"));
 app.use("/api/pending-questions", require("./routes/pendingQuestions"));
 app.use("/api/runner", require("./routes/runner"));
+app.use("/api/stats", require("./routes/stats"));
 
 app.get("/", (_req, res) => res.json({ ok: true, message: "linkedin-auto-apply backend is live" }));
 

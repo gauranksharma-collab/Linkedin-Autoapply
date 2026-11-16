@@ -27,10 +27,14 @@ async function appliedTodayCount(userId) {
   return Application.countDocuments({ userId, status: "submitted", submitted_at: { $gte: todayStart() } });
 }
 
+// Reading search results is much lighter than applying, and many listings
+// get filtered out, so the search budget is a multiple of the apply cap.
+const SCRAPE_MULTIPLIER = 4;
+
 async function scrapeCapRemaining(userId) {
   const settings = await settingsRepo.getAll(userId);
   const used = await scrapedTodayCount(userId);
-  return Math.max(0, settings.daily_action_cap - used);
+  return Math.max(0, settings.daily_action_cap * SCRAPE_MULTIPLIER - used);
 }
 
 async function applyCapReached(userId) {

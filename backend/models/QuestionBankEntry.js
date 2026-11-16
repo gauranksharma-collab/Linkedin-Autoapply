@@ -8,6 +8,7 @@ const questionBankEntrySchema = new mongoose.Schema(
     answer: { type: String, required: true },
     input_type: String,
     times_used: { type: Number, default: 1 },
+    source: { type: String, enum: ["user", "ai"], default: "user" },
   },
   { timestamps: true }
 );

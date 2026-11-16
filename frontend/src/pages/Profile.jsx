@@ -1,142 +1,191 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { Plus, Trash2, Briefcase, GraduationCap, UserRound, Calculator, FileText, Sparkles } from "lucide-react";
+import { useEditable } from "../lib/useEditable";
+import { useStats } from "../context/StatsContext";
+import { useToast } from "../components/Toast";
+import { errorMessage } from "../api/client";
+import { Badge, Button, Card, CardHeader, Callout, ChipsInput, Field, IconButton, Input, PageHeader, SaveBar, Select, Skeleton, Textarea } from "../components/ui";
+import { ResumeDropzone } from "../components/forms";
+
+const TYPES = ["full-time", "contract", "freelance", "internship"];
 
 export default function Profile() {
-  const [profile, setProfile] = useState(null);
-  const [file, setFile] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [warning, setWarning] = useState(null);
-  const [error, setError] = useState(null);
-  const [autoSearchApplied, setAutoSearchApplied] = useState(false);
+  const toast = useToast();
+  const { refresh } = useStats();
+  const profile = useEditable("/profile");
+  const p = profile.data;
 
-  useEffect(() => {
-    api.get("/profile").then((res) => setProfile(res.data)).catch(() => {});
-  }, []);
+  if (profile.loading || !p) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-48" />
+        <Skeleton className="h-96" />
+      </div>
+    );
+  }
 
-  async function handleUpload(e) {
-    e.preventDefault();
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    setWarning(null);
+  const experience = p.experience_json || [];
+  const setExp = (i, patch) => profile.update({ experience_json: experience.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
+
+  async function save() {
     try {
-      const formData = new FormData();
-      formData.append("resume", file);
-      const { data } = await api.post("/profile/import-resume", formData);
-      setProfile(data.profile);
-      setWarning(data.warning);
-      setAutoSearchApplied(data.autoSearchApplied);
+      await profile.save({
+        full_name: p.full_name,
+        email: p.email,
+        phone: p.phone,
+        location: p.location,
+        headline: p.headline,
+        summary: p.summary,
+        skills_json: p.skills_json,
+        experience_json: p.experience_json,
+        experience_years_override: p.experience_years_override ?? null,
+      });
+      toast.success("Profile saved");
+      refresh();
     } catch (err) {
-      setError(err.response?.data?.error || "Upload failed");
-    } finally {
-      setUploading(false);
+      toast.error("Couldn't save", errorMessage(err));
     }
   }
 
-  async function handleFieldChange(field, value) {
-    setProfile((p) => ({ ...p, [field]: value }));
-  }
-
-  async function handleSave() {
-    const { data } = await api.put("/profile", {
-      full_name: profile.full_name,
-      email: profile.email,
-      phone: profile.phone,
-      location: profile.location,
-      headline: profile.headline,
-      current_ctc: profile.current_ctc,
-      expected_ctc: profile.expected_ctc,
-      notice_period: profile.notice_period,
-    });
-    setProfile(data);
-  }
-
   return (
-    <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6">
-      <h1 className="text-lg font-semibold text-white">Your Profile</h1>
+    <div className="space-y-6 pb-24">
+      <PageHeader
+        title="Résumé & profile"
+        description="This is what the AI answers from. Fix anything the parser got wrong: dates matter, because years of experience are calculated from them."
+      />
 
-      <form onSubmit={handleUpload} className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white/5 border border-white/10 rounded-xl p-4">
-        <input
-          type="file"
-          accept=".pdf,.docx"
-          onChange={(e) => setFile(e.target.files[0])}
-          className="text-sm text-white/70 max-w-full"
+      <Card className="p-5">
+        <ResumeDropzone
+          profile={p}
+          onUploaded={(data) => {
+            profile.replace(data.profile);
+            refresh();
+            if (data.warning) toast.error("Partially read", data.warning);
+            else toast.success("Résumé imported", data.suggestedRoles?.length ? `Suggested roles: ${data.suggestedRoles.join(", ")}` : undefined);
+          }}
         />
-        <button
-          type="submit"
-          disabled={!file || uploading}
-          className="rounded-lg bg-blue-600 hover:bg-blue-500 transition-colors px-4 py-2 text-sm font-medium disabled:opacity-50"
-        >
-          {uploading ? "Parsing..." : "Upload résumé"}
-        </button>
-      </form>
+        {p.ocr_used && (
+          <Callout tone="warn" icon={FileText} className="mt-4">
+            This résumé was read with OCR (it was a scanned PDF). Please double-check names and dates below.
+          </Callout>
+        )}
+      </Card>
 
-      {error && <p className="text-red-400 text-sm">{error}</p>}
-      {warning && <p className="text-yellow-400 text-sm">{warning}</p>}
-      {autoSearchApplied && (
-        <p className="text-green-400 text-sm">
-          Job search keywords/location were auto-filled from your résumé —{" "}
-          <Link to="/settings" className="underline">
-            review in Settings
-          </Link>
-          , then head to the{" "}
-          <Link to="/" className="underline">
-            Dashboard
-          </Link>{" "}
-          and click "Scrape now" (after connecting LinkedIn) to pull in matching listings.
-        </p>
-      )}
-      {profile?.ocr_used && (
-        <p className="text-yellow-400 text-sm">
-          This résumé was read via OCR — please double-check the extracted fields below.
-        </p>
-      )}
-
-      {profile && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white/5 border border-white/10 rounded-xl p-6">
-          {[
-            ["full_name", "Full name"],
-            ["email", "Email"],
-            ["phone", "Phone"],
-            ["location", "Location"],
-            ["headline", "Headline"],
-            ["current_ctc", "Current CTC"],
-            ["expected_ctc", "Expected CTC"],
-            ["notice_period", "Notice period"],
-          ].map(([field, label]) => (
-            <label key={field} className="block text-sm text-white/70 space-y-1">
-              <span>{label}</span>
-              <input
-                value={profile[field] || ""}
-                onChange={(e) => handleFieldChange(field, e.target.value)}
-                className="w-full rounded-lg bg-white/10 border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-white/30"
-              />
-            </label>
-          ))}
-          <div className="sm:col-span-2">
-            <button
-              onClick={handleSave}
-              className="rounded-lg bg-white/10 hover:bg-white/20 transition-colors px-4 py-2 text-sm font-medium"
-            >
-              Save
-            </button>
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <Card>
+          <CardHeader title="Personal details" icon={UserRound} />
+          <div className="grid gap-5 p-5 sm:grid-cols-2">
+            {[
+              ["full_name", "Full name"],
+              ["email", "Email"],
+              ["phone", "Phone"],
+              ["location", "Location"],
+            ].map(([key, label]) => (
+              <Field key={key} label={label}>
+                <Input value={p[key] || ""} onChange={(e) => profile.update({ [key]: e.target.value })} />
+              </Field>
+            ))}
+            <Field label="Headline" className="sm:col-span-2">
+              <Input value={p.headline || ""} onChange={(e) => profile.update({ headline: e.target.value })} />
+            </Field>
+            <Field label="Summary" className="sm:col-span-2" hint="Used for 'tell us about yourself' style questions.">
+              <Textarea rows={3} value={p.summary || ""} onChange={(e) => profile.update({ summary: e.target.value })} />
+            </Field>
           </div>
+        </Card>
 
-          {profile.skills_json?.length > 0 && (
-            <div className="sm:col-span-2 text-sm text-white/70">
-              <p className="mb-2">Skills (from résumé)</p>
-              <div className="flex flex-wrap gap-2">
-                {profile.skills_json.map((skill) => (
-                  <span key={skill} className="rounded-full bg-white/10 px-3 py-1 text-xs">
-                    {skill}
-                  </span>
-                ))}
-              </div>
+        <Card>
+          <CardHeader title="Years of experience" icon={Calculator} description="Answers every “how many years…” question." />
+          <div className="space-y-4 p-5">
+            <div className="rounded-xl border border-line bg-panel-2 p-4 text-center">
+              <p className="text-4xl font-semibold tracking-tight tabular">{typeof p.experience_years_override === "number" ? p.experience_years_override : p.total_experience_years ?? "—"}</p>
+              <p className="mt-1 text-xs text-muted">
+                {typeof p.experience_years_override === "number" ? "Your override" : `Calculated from ${experience.length} role${experience.length === 1 ? "" : "s"}, overlaps merged, internships excluded`}
+              </p>
             </div>
-          )}
+            <Field label="Override" optional hint={`Calculated: ${p.total_experience_years ?? "—"} years. Leave empty to use it.`}>
+              <Input
+                type="number"
+                min={0}
+                step={0.5}
+                value={p.experience_years_override ?? ""}
+                onChange={(e) =>
+                  profile.update({ experience_years_override: e.target.value === "" ? null : Number(e.target.value) })
+                }
+                placeholder="e.g. 4"
+              />
+            </Field>
+            <p className="text-xs text-muted">
+              Per-skill questions (&quot;years with React?&quot;) count only the roles whose description mentions that skill.
+            </p>
+          </div>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader
+          title="Experience"
+          icon={Briefcase}
+          description='Dates as "Mar 2021" or "2021"; use "Present" for your current role.'
+          action={
+            <Button size="sm" icon={Plus} onClick={() => profile.update({ experience_json: [{ title: "", company: "", start: "", end: "Present", type: "full-time", description: "" }, ...experience] })}>
+              Add role
+            </Button>
+          }
+        />
+        <div className="space-y-3 p-5">
+          {experience.length === 0 && <p className="text-sm text-muted">No roles yet. Upload your résumé or add one.</p>}
+          {experience.map((e, i) => (
+            <div key={i} className="rounded-xl border border-line bg-panel-2/50 p-4">
+              <div className="grid gap-3 sm:grid-cols-[1.4fr_1.2fr_0.8fr_0.8fr_0.9fr_auto]">
+                <Input value={e.title || ""} onChange={(ev) => setExp(i, { title: ev.target.value })} placeholder="Title" />
+                <Input value={e.company || ""} onChange={(ev) => setExp(i, { company: ev.target.value })} placeholder="Company" />
+                <Input value={e.start || ""} onChange={(ev) => setExp(i, { start: ev.target.value })} placeholder="Start" />
+                <Input value={e.end || ""} onChange={(ev) => setExp(i, { end: ev.target.value })} placeholder="End" />
+                <Select value={e.type || "full-time"} onChange={(ev) => setExp(i, { type: ev.target.value })}>
+                  {TYPES.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </Select>
+                <IconButton icon={Trash2} label="Remove role" onClick={() => profile.update({ experience_json: experience.filter((_, j) => j !== i) })} className="hover:text-danger" />
+              </div>
+              <Textarea
+                rows={2}
+                className="mt-3"
+                value={e.description || ""}
+                onChange={(ev) => setExp(i, { description: ev.target.value })}
+                placeholder="What you did, and the technologies you used. Skills mentioned here count toward per-skill years."
+              />
+            </div>
+          ))}
         </div>
-      )}
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="Skills" icon={Sparkles} description="Used for matching jobs and answering “do you have experience with…”." />
+          <div className="p-5">
+            <ChipsInput value={p.skills_json || []} onChange={(v) => profile.update({ skills_json: v })} placeholder="Add a skill and press Enter" max={60} />
+          </div>
+        </Card>
+        <Card>
+          <CardHeader title="Education" icon={GraduationCap} />
+          <div className="space-y-2 p-5">
+            {(p.education_json || []).length === 0 && <p className="text-sm text-muted">None found on your résumé.</p>}
+            {(p.education_json || []).map((e, i) => (
+              <div key={i} className="flex items-start justify-between gap-3 rounded-lg border border-line bg-panel-2/50 px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{[e.degree, e.field].filter(Boolean).join(" in ") || "Degree"}</p>
+                  <p className="text-xs text-muted">{e.institution}</p>
+                </div>
+                {e.year && <Badge>{e.year}</Badge>}
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      <SaveBar dirty={profile.dirty} saving={profile.saving} onSave={save} onReset={profile.reset} />
     </div>
   );
 }

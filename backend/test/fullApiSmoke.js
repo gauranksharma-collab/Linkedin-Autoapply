@@ -59,7 +59,7 @@ async function run() {
 
   const pass =
     status.data.status === "error" &&
-    status.data.log.some((l) => /not logged into linkedin/i.test(l.message)) &&
+    status.data.log.some((l) => /not logged into linkedin|target role/i.test(l.message)) &&
     listAfter.data.length === 0;
 
   console.log(pass ? "\nPASS: full API smoke test" : "\nFAIL: full API smoke test");

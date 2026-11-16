@@ -5,16 +5,13 @@ const runner = require("../automation/runner");
 const router = express.Router();
 router.use(requireAuth);
 
-router.post("/start", async (req, res, next) => {
-  try {
-    if (runner.isRunning(req.userId)) {
-      return res.status(409).json({ error: "A run is already in progress" });
-    }
-    runner.runCycle(req.userId).catch((err) => console.error("Run cycle crashed:", err));
-    res.json({ started: true });
-  } catch (err) {
-    next(err);
-  }
+// body: { mode: "full" | "apply" } — "apply" skips the LinkedIn search and only
+// works through jobs already in the queue.
+router.post("/start", (req, res) => {
+  if (runner.isRunning(req.userId)) return res.status(409).json({ error: "A run is already in progress" });
+  const mode = req.body?.mode === "apply" ? "apply" : "full";
+  runner.kick(req.userId, { mode, trigger: "manual" });
+  res.json({ started: true, mode });
 });
 
 router.post("/stop", (req, res) => {

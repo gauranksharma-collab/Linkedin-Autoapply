@@ -4,6 +4,7 @@ const { consumeTicket } = require("../utils/wsTickets");
 const browserPool = require("./browserPool");
 const { startScreencast, stopScreencast, applyInput } = require("./remoteView");
 const { isLinkedInLoggedInUrl } = require("./linkedinStatus");
+const settingsRepo = require("../models/settingsRepo");
 
 function attachWsServer(httpServer) {
   const wss = new WebSocketServer({ noServer: true });
@@ -30,6 +31,24 @@ function attachWsServer(httpServer) {
   wss.on("connection", async (ws, userId) => {
     browserPool.attachViewer(userId);
     let cdp = null;
+    let onNavigate = null;
+    let watchedPage = null;
+    let closed = false;
+
+    // Registered up front: setup below can take seconds (launching Chromium),
+    // and a close during — or a failure of — that setup must still release
+    // the viewer, or the browser is never considered idle again.
+    const cleanup = async () => {
+      if (watchedPage && onNavigate) watchedPage.off("framenavigated", onNavigate);
+      onNavigate = null;
+      if (cdp) await stopScreencast(cdp);
+      cdp = null;
+    };
+    ws.on("close", async () => {
+      closed = true;
+      browserPool.detachViewer(userId);
+      await cleanup();
+    });
 
     const send = (payload) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
@@ -45,7 +64,24 @@ function attachWsServer(httpServer) {
       }
 
       cdp = await startScreencast(page, (data) => send({ type: "frame", data }));
-      send({ type: "status", loggedIn: isLinkedInLoggedInUrl(page.url()) });
+
+      // Report login state on every navigation, so the UI flips to
+      // "connected" the moment the user finishes logging in.
+      let lastLoggedIn = null;
+      const reportStatus = () => {
+        const loggedIn = isLinkedInLoggedInUrl(page.url());
+        send({ type: "status", loggedIn, url: page.url() });
+        if (loggedIn && lastLoggedIn !== true) {
+          settingsRepo.setMany(userId, { linkedin_logged_in_at: new Date() }).catch(() => {});
+        }
+        lastLoggedIn = loggedIn;
+      };
+      reportStatus();
+      onNavigate = (frame) => {
+        if (frame === page.mainFrame()) reportStatus();
+      };
+      page.on("framenavigated", onNavigate);
+      watchedPage = page;
 
       // Input is processed as a strict FIFO queue so concurrent async handlers
       // never race on the same Playwright page (which caused clicks to land
@@ -96,16 +132,11 @@ function attachWsServer(httpServer) {
         queue.push(msg);
         processQueue();
       });
+      if (closed) await cleanup();
     } catch (err) {
       send({ type: "error", message: err.message });
       ws.close();
-      return;
     }
-
-    ws.on("close", async () => {
-      browserPool.detachViewer(userId);
-      if (cdp) await stopScreencast(cdp);
-    });
   });
 
   return wss;

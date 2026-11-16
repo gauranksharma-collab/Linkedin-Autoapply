@@ -14,21 +14,24 @@ async function tick() {
     try {
       const settings = await settingsRepo.getAll(userId);
       if (!settings.auto_apply_enabled) continue;
-      if (runner.isRunning(userId)) continue;
+      if (runner.isRunning(userId) || browserPool.isLocked(userId)) continue;
+      if (!(settings.target_roles?.length || settings.search_keywords)) continue;
 
       // Re-attaches to this user's persisted browser profile (restoring their
-      // LinkedIn session from disk if the server restarted) without requiring
-      // them to be actively watching the live view.
-      const page = await browserPool.getPage(userId);
-      if (!isLinkedInLoggedInUrl(page.url())) {
-        await page
-          .goto("https://www.linkedin.com/feed/", { waitUntil: "domcontentloaded", timeout: 45000 })
-          .catch(() => {});
-      }
-      if (!isLinkedInLoggedInUrl(page.url())) continue;
+      // LinkedIn session from disk if the server restarted).
+      const loggedIn = await browserPool.withLock(userId, async () => {
+        const page = await browserPool.getPage(userId);
+        if (!isLinkedInLoggedInUrl(page.url())) {
+          await page
+            .goto("https://www.linkedin.com/feed/", { waitUntil: "domcontentloaded", timeout: 45000 })
+            .catch(() => {});
+        }
+        return isLinkedInLoggedInUrl(page.url());
+      });
+      if (!loggedIn) continue;
 
       console.log(`[scheduler] starting background run for user ${userId}`);
-      runner.runCycle(userId).catch((err) => console.error(`[scheduler] run failed for ${userId}:`, err.message));
+      runner.kick(userId, { mode: "full", trigger: "scheduled" });
     } catch (err) {
       console.error(`[scheduler] tick error for user ${userId}:`, err.message);
     }

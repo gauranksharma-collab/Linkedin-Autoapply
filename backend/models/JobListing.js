@@ -10,12 +10,28 @@ const jobListingSchema = new mongoose.Schema(
     url: { type: String, required: true },
     description: String,
     easy_apply: { type: Boolean, default: false },
+    description_fetched: { type: Boolean, default: false },
     match_score: Number,
+    match_reasons: { type: [String], default: [] },
+    match_concerns: { type: [String], default: [] },
+    matched_role: String,
+    search_query: String,
     status: {
       type: String,
-      enum: ["queued", "skipped", "applying", "applied", "failed", "dismissed"],
+      enum: [
+        "queued",
+        "applying",
+        "needs_input", // paused on a question only the user can answer
+        "needs_review", // filled out, waiting for the user's submit confirmation
+        "applied",
+        "skipped", // filtered out (excluded keyword, low match, external apply...)
+        "failed",
+        "dismissed", // removed by the user
+      ],
       default: "queued",
     },
+    skip_reason: String,
+    user_approved: { type: Boolean, default: false }, // you chose to apply despite a low match
     scraped_at: { type: Date, default: Date.now },
     scraped_date: { type: String, required: true },
   },

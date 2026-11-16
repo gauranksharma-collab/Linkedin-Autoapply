@@ -1,0 +1,153 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Frontend Engineer | Acme | LinkedIn</title>
+<style>
+  .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  input[type=radio]{opacity:0;position:absolute}
+  .hidden{display:none}
+  .artdeco-inline-feedback--error{color:red}
+</style></head>
+<body>
+<nav><label for="lang">Language</label><select id="lang"><option>English</option></select></nav>
+<main>
+  <h1>Frontend Engineer</h1>
+  <div id="job-details">We are hiring a Frontend Engineer with 3+ years of React and TypeScript experience to build our
+  design system and customer dashboard. You will work with product and design. Bonus: Node.js. This is a hybrid role in Pune.
+  Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</div>
+  <button class="jobs-apply-button" aria-label="Easy Apply to Frontend Engineer at Acme">Easy Apply</button>
+</main>
+
+<div id="modal" role="dialog" class="hidden">
+  <h3 id="heading"></h3>
+  <div role="progressbar" id="progress" aria-valuenow="0"></div>
+  <form id="f">
+
+    <section data-step="0">
+      <label for="fn">First name<span class="visually-hidden">First name</span></label>
+      <input id="fn" value="Asha" required>
+      <label for="ph">Mobile phone number *</label>
+      <input id="ph" required>
+      <label for="cc">Phone country code</label>
+      <select id="cc"><option>India (+91)</option><option>United States (+1)</option></select>
+    </section>
+
+    <section data-step="1">
+      <div class="jobs-document-upload-redesign-card__container--selected">Asha_Verma_Resume.pdf</div>
+      <label for="upl">Upload resume</label>
+      <input type="file" id="upl">
+    </section>
+
+    <section data-step="2">
+      <div><label for="react">How many years of experience do you have with React? *</label>
+      <input id="react" value="0" required><div class="err"></div></div>
+
+      <div><label for="tot">How many years of work experience do you have? *</label>
+      <input id="tot" required><div class="err"></div></div>
+
+      <fieldset><legend>Will you now or in the future require sponsorship for employment visa status? *</legend>
+        <input type="radio" name="sp" id="sp-y" value="Yes" required><label for="sp-y">Yes</label>
+        <input type="radio" name="sp" id="sp-n" value="No"><label for="sp-n">No</label>
+      </fieldset>
+
+      <div><label for="eng">What is your level of proficiency in English? *</label>
+      <select id="eng" required><option>Select an option</option><option>None</option><option>Conversational</option><option>Professional</option><option>Native or bilingual</option></select></div>
+
+      <div><label for="ectc">What is your expected CTC (in INR)? *</label>
+      <input id="ectc" required><div class="err"></div></div>
+
+      <div><label for="np">Notice period (in days)</label>
+      <input id="np" type="number"></div>
+
+      <!-- Not marked required in markup, but LinkedIn rejects it on submit -->
+      <div><label for="why">Why do you want to join Acme?</label>
+      <textarea id="why"></textarea><div class="err" id="why-err"></div></div>
+    </section>
+
+    <section data-step="3">
+      <p>Review your application</p>
+      <label for="follow">Follow Acme to stay up to date with their page.</label>
+      <input type="checkbox" id="follow" checked>
+    </section>
+  </form>
+  <div id="footer-btns"></div>
+  <div id="done" class="hidden"><p>Your application was sent to Acme!</p><button aria-label="Dismiss">Done</button></div>
+</div>
+
+<script>
+  const steps = [...document.querySelectorAll("section[data-step]")];
+  const headings = ["Contact info", "Resume", "Additional questions", "Review your application"];
+  let step = 0;
+  window.__submitted = null;
+  window.__requireWhy = true;
+
+  function render() {
+    steps.forEach((s, i) => s.classList.toggle("hidden", i !== step));
+    document.getElementById("heading").innerText = headings[step];
+    document.getElementById("progress").setAttribute("aria-valuenow", String(step * 33));
+    const btns = document.getElementById("footer-btns");
+    btns.innerHTML = "";
+    const b = document.createElement("button");
+    b.type = "button";
+    if (step < 2) { b.setAttribute("aria-label", "Continue to next step"); b.innerText = "Next"; }
+    else if (step === 2) { b.setAttribute("aria-label", "Review your application"); b.innerText = "Review"; }
+    else { b.setAttribute("aria-label", "Submit application"); b.innerText = "Submit application"; }
+    b.onclick = advance;
+    btns.appendChild(b);
+  }
+
+  function setErr(id, msg) {
+    const el = document.getElementById(id).parentElement.querySelector(".err");
+    if (!el) return;
+    el.className = msg ? "err artdeco-inline-feedback--error" : "err";
+    el.innerText = msg || "";
+  }
+
+  function validate() {
+    let ok = true;
+    if (step === 0 && !document.getElementById("ph").value.trim()) ok = false;
+    if (step === 2) {
+      for (const id of ["react", "tot", "ectc"]) {
+        const v = document.getElementById(id).value.trim();
+        const bad = !v || ((id === "react" || id === "tot") && !/^\d+$/.test(v));
+        setErr(id, bad ? "Enter a whole number between 0 and 99" : "");
+        if (bad) ok = false;
+      }
+      if (!document.querySelector('input[name="sp"]:checked')) ok = false;
+      if (document.getElementById("eng").selectedIndex === 0) ok = false;
+      if (window.__requireWhy) {
+        const why = document.getElementById("why").value.trim();
+        setErr("why", why ? "" : "Please enter a valid answer");
+        if (!why) ok = false;
+      }
+    }
+    return ok;
+  }
+
+  function advance() {
+    if (!validate()) return;
+    if (step === 3) {
+      window.__submitted = {
+        phone: document.getElementById("ph").value,
+        react: document.getElementById("react").value,
+        total: document.getElementById("tot").value,
+        sponsorship: document.querySelector('input[name="sp"]:checked')?.value,
+        english: document.getElementById("eng").value,
+        ectc: document.getElementById("ectc").value,
+        notice: document.getElementById("np").value,
+        why: document.getElementById("why").value,
+      };
+      document.getElementById("f").classList.add("hidden");
+      document.getElementById("footer-btns").classList.add("hidden");
+      document.getElementById("done").classList.remove("hidden");
+      return;
+    }
+    step += 1;
+    render();
+  }
+
+  document.querySelector(".jobs-apply-button").onclick = () => {
+    document.getElementById("modal").classList.remove("hidden");
+    step = 0;
+    render();
+  };
+</script>
+</body></html>

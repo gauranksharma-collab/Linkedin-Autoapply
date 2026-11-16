@@ -36,7 +36,7 @@ async function run() {
 
   // Type-mismatch case: same normalized question text, but bank has it as "text"
   // and a hypothetical select-typed question comes in — must NOT reuse the answer.
-  await saveAnswer(userId, "Work authorization", "Yes, authorized", "radio");
+  await saveAnswer(userId, "Work authorization", "Yes, authorized", "checkbox");
 
   let pass = 0;
   let fail = 0;
@@ -53,7 +53,7 @@ async function run() {
   }
 
   // Type-mismatch check: same question text, different input_type -> must reject
-  const mismatch = await findAnswer(userId, "Work authorization", "select");
+  const mismatch = await findAnswer(userId, "Work authorization", "text");
   const mismatchOk = mismatch.answer === null;
   console.log(
     `${mismatchOk ? "PASS" : "FAIL"} type-mismatch rejection -> ${JSON.stringify(mismatch.answer)} (expected null)`

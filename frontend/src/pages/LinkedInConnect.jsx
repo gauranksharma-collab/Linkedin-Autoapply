@@ -1,48 +1,64 @@
 import { useState } from "react";
-import { api } from "../api/client";
+import { RefreshCw, CircleCheck, CircleAlert } from "lucide-react";
+import { api, errorMessage } from "../api/client";
+import { useStats } from "../context/StatsContext";
+import { useToast } from "../components/Toast";
+import { Button, Callout, PageHeader } from "../components/ui";
 import RemoteBrowserView from "../components/RemoteBrowserView";
 
 export default function LinkedInConnect() {
-  const [liveLoggedIn, setLiveLoggedIn] = useState(null);
-  const [checkedStatus, setCheckedStatus] = useState(null);
+  const toast = useToast();
+  const { stats, refresh } = useStats();
+  const [live, setLive] = useState(null);
   const [checking, setChecking] = useState(false);
 
-  async function checkStatus() {
+  async function check() {
     setChecking(true);
     try {
       const { data } = await api.get("/browser/status");
-      setCheckedStatus(data.loggedIn);
+      setLive(data.loggedIn);
+      refresh();
+      if (data.busy) toast.info("A run is using the browser", "Showing the last known status.");
+    } catch (err) {
+      toast.error("Couldn't check", errorMessage(err));
     } finally {
       setChecking(false);
     }
   }
 
-  const loggedIn = checkedStatus ?? liveLoggedIn;
+  const loggedIn = live ?? stats?.setup?.linkedin ?? null;
 
   return (
-    <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h1 className="text-lg font-semibold text-white">Connect LinkedIn</h1>
-        <button
-          onClick={checkStatus}
-          disabled={checking}
-          className="self-start rounded-lg bg-white/10 hover:bg-white/20 transition-colors px-4 py-2 text-sm font-medium disabled:opacity-50"
-        >
-          {checking ? "Checking..." : "Check login status"}
-        </button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="LinkedIn"
+        description="A private browser on the server, logged into your LinkedIn. You can watch it work here during a run."
+        actions={
+          <Button icon={RefreshCw} onClick={check} loading={checking}>
+            Check status
+          </Button>
+        }
+      />
 
-      {loggedIn !== null && (
-        <div
-          className={`rounded-lg px-4 py-2 text-sm ${
-            loggedIn ? "bg-green-500/10 text-green-400" : "bg-yellow-500/10 text-yellow-400"
-          }`}
-        >
-          {loggedIn ? "Logged into LinkedIn" : "Not logged in yet — log in below"}
-        </div>
+      {loggedIn === true && (
+        <Callout tone="success" icon={CircleCheck} title="Connected">
+          Your session is stored in your own browser profile and survives restarts.
+        </Callout>
+      )}
+      {loggedIn === false && (
+        <Callout tone="warn" icon={CircleAlert} title="Not logged in">
+          Click into the browser below and log in with your email and password.
+        </Callout>
       )}
 
-      <RemoteBrowserView onStatus={setLiveLoggedIn} />
+      <RemoteBrowserView
+        onStatus={(v) => {
+          if (v !== live) {
+            setLive(v);
+            if (v) refresh();
+          }
+        }}
+      />
     </div>
   );
 }

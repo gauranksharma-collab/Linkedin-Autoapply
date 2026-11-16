@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { RefreshCw, Keyboard, ShieldCheck } from "lucide-react";
 import { api, wsBase } from "../api/client";
+import { Button, Spinner, cx } from "./ui";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const MOUSEMOVE_THROTTLE_MS = 30;
 const MAX_RETRIES = 4;
 
-export default function RemoteBrowserView({ onStatus }) {
+export default function RemoteBrowserView({ onStatus, compact = false }) {
   const imgRef = useRef(null);
   const wsRef = useRef(null);
   const lastMoveSentRef = useRef(0);
@@ -19,6 +21,7 @@ export default function RemoteBrowserView({ onStatus }) {
     () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
   );
   const [attempt, setAttempt] = useState(0);
+  const [currentUrl, setCurrentUrl] = useState("");
 
   useEffect(() => {
     let closed = false;
@@ -81,6 +84,7 @@ export default function RemoteBrowserView({ onStatus }) {
           if (msg.type === "frame") {
             setFrameUrl(`data:image/jpeg;base64,${msg.data}`);
           } else if (msg.type === "status") {
+            if (msg.url) setCurrentUrl(msg.url);
             onStatus?.(msg.loggedIn);
           } else if (msg.type === "error") {
             setStatus(`error: ${msg.message}`);
@@ -177,96 +181,120 @@ export default function RemoteBrowserView({ onStatus }) {
     send({ type: "keyup", key: e.key });
   }
 
+  const live = status === "connected" && frameUrl;
+  const statusLabel =
+    status === "connected" ? "Live" : status === "reconnecting" ? "Reconnecting…" : status === "failed" ? "Disconnected" : status.startsWith("error") ? "Error" : "Connecting…";
+
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-sm text-white/60">
-        <span>Status: {status}</span>
-        {focused && <span className="text-blue-400">Live — typed keys go to LinkedIn</span>}
-      </div>
+    <div className="space-y-3">
+      {!compact && (
+        <div className="rounded-xl border border-warn/20 bg-warn-soft px-4 py-3 text-[13px] text-ink-2">
+          Use your LinkedIn <b className="text-ink">email + password</b>. &quot;Continue with Google/Apple&quot; won&apos;t work here, because those
+          providers block sign-in from automated browsers.
+        </div>
+      )}
 
-      <div className="rounded-lg bg-yellow-500/10 text-yellow-400 text-xs px-3 py-2">
-        Use your LinkedIn email + password below — the "Continue with Google" / "Sign in with
-        Apple" buttons won't work here. Google and Apple block OAuth sign-in from automated or
-        embedded browser sessions as a security measure, regardless of who's actually typing.
-      </div>
-
-      <div className="relative w-full aspect-[16/10] bg-black rounded-xl overflow-hidden border border-white/10">
-        <input
-          ref={keyboardInputRef}
-          type="text"
-          inputMode="text"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          aria-label="Keyboard input for the live LinkedIn view"
-          className="absolute inset-0 w-full h-full opacity-0 pointer-events-none"
-          onInput={handleInput}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-        />
-
-        {frameUrl ? (
-          <img
-            ref={imgRef}
-            src={frameUrl}
-            alt="LinkedIn live view"
-            className="w-full h-full select-none cursor-none touch-none"
-            draggable={false}
-            onPointerMove={handlePointerMove}
-            onPointerDown={handlePointerDown}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={() => setCursor(null)}
-            onWheel={handleWheel}
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col gap-3 items-center justify-center text-white/40 text-sm text-center px-6">
-            {status === "failed" ? (
-              <>
-                <span>
-                  Couldn't keep a browser session open. The server may be out of memory or
-                  restarting — wait a moment, then try again.
-                </span>
-                <button
-                  onClick={() => setAttempt((n) => n + 1)}
-                  className="rounded-lg bg-white/10 hover:bg-white/20 transition-colors px-4 py-2 text-sm font-medium text-white"
-                >
-                  Retry
-                </button>
-              </>
-            ) : status === "reconnecting" ? (
-              <span>Connection dropped — reconnecting... (the server may be waking up, this can take a bit)</span>
-            ) : (
-              <span>Connecting to your browser session...</span>
+      <div className="overflow-hidden rounded-xl border border-line-strong bg-panel-2 shadow-2xl">
+        {/* browser chrome */}
+        <div className="flex items-center gap-3 border-b border-line px-3 py-2">
+          <div className="flex gap-1.5">
+            <span className="size-2.5 rounded-full bg-white/10" />
+            <span className="size-2.5 rounded-full bg-white/10" />
+            <span className="size-2.5 rounded-full bg-white/10" />
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md bg-panel px-2.5 py-1 text-xs text-muted">
+            <ShieldCheck className="size-3.5 shrink-0 text-success" />
+            <span className="truncate">{currentUrl || "linkedin.com"}</span>
+          </div>
+          <span
+            className={cx(
+              "inline-flex items-center gap-1.5 text-xs font-medium",
+              live ? "text-success" : status === "failed" || status.startsWith("error") ? "text-danger" : "text-muted"
             )}
-          </div>
-        )}
-
-        {cursor && (
-          <div
-            className="pointer-events-none absolute -translate-x-0.5 -translate-y-0.5"
-            style={{ left: `${cursor.xPct}%`, top: `${cursor.yPct}%` }}
           >
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 22 22"
-              className={`drop-shadow transition-transform ${pressed ? "scale-90" : ""}`}
+            <span className={cx("size-1.5 rounded-full bg-current", live && "animate-pulse")} />
+            {statusLabel}
+          </span>
+          {focused && (
+            <span className="hidden items-center gap-1 text-xs text-accent sm:inline-flex">
+              <Keyboard className="size-3.5" /> Typing goes to LinkedIn
+            </span>
+          )}
+        </div>
+
+        <div className="relative w-full aspect-[16/10] bg-black">
+          <input
+            ref={keyboardInputRef}
+            type="text"
+            inputMode="text"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            aria-label="Keyboard input for the live LinkedIn view"
+            className="absolute inset-0 w-full h-full opacity-0 pointer-events-none"
+            onInput={handleInput}
+            onKeyDown={handleKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          />
+
+          {frameUrl ? (
+            <img
+              ref={imgRef}
+              src={frameUrl}
+              alt="LinkedIn live view"
+              className={cx("w-full h-full select-none cursor-none touch-none", focused && "ring-2 ring-inset ring-accent/50")}
+              draggable={false}
+              onPointerMove={handlePointerMove}
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onPointerLeave={() => setCursor(null)}
+              onWheel={handleWheel}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col gap-3 items-center justify-center text-muted text-sm text-center px-6">
+              {status === "failed" ? (
+                <>
+                  <span className="max-w-sm">
+                    Couldn&apos;t keep a browser session open. The server may be out of memory or restarting. Wait a moment, then try again.
+                  </span>
+                  <Button size="sm" icon={RefreshCw} onClick={() => setAttempt((n) => n + 1)}>
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Spinner className="size-6" />
+                  <span>
+                    {status === "reconnecting"
+                      ? "Connection dropped, reconnecting… (the server may be waking up)"
+                      : "Starting your private browser… this can take ~15s the first time"}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {cursor && (
+            <div
+              className="pointer-events-none absolute -translate-x-0.5 -translate-y-0.5"
+              style={{ left: `${cursor.xPct}%`, top: `${cursor.yPct}%` }}
             >
-              <path
-                d="M2 1 L2 18 L6.5 14.5 L9.5 20.5 L12 19.3 L9 13.3 L15 13 Z"
-                fill={pressed ? "#3b82f6" : "white"}
-                stroke="black"
-                strokeWidth="1"
-              />
-            </svg>
-          </div>
-        )}
+              <svg width="22" height="22" viewBox="0 0 22 22" className={`drop-shadow transition-transform ${pressed ? "scale-90" : ""}`}>
+                <path
+                  d="M2 1 L2 18 L6.5 14.5 L9.5 20.5 L12 19.3 L9 13.3 L15 13 Z"
+                  fill={pressed ? "#4f8cff" : "white"}
+                  stroke="black"
+                  strokeWidth="1"
+                />
+              </svg>
+            </div>
+          )}
+        </div>
       </div>
-      <p className="text-xs text-white/40">
-        This is your own isolated browser running on the server. Log in exactly as you normally
-        would — your password goes straight into LinkedIn's page, never through this app.
+      <p className="text-xs text-faint">
+        This is your own isolated browser on the server. Your password goes straight into LinkedIn&apos;s page, never through this app.
       </p>
     </div>
   );
