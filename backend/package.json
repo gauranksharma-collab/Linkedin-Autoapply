@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",
-    "postinstall": "playwright install chromium",
+    "postinstall": "playwright install chromium chromium-headless-shell",
     "test": "vitest run",
     "test:e2e": "node test/e2e/easyApply.e2e.js no-ai && node test/e2e/easyApply.e2e.js ai"
   },
