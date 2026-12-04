@@ -12,6 +12,7 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
   const wsRef = useRef(null);
   const lastMoveSentRef = useRef(0);
   const keyboardInputRef = useRef(null);
+  const lastFrameUrlRef = useRef(null);
   const [frameUrl, setFrameUrl] = useState(null);
   const [status, setStatus] = useState("connecting");
   const [focused, setFocused] = useState(false);
@@ -61,6 +62,7 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
         // clobber the live one's state — or leave input being sent into it.
         activeWs = ws;
         wsRef.current = ws;
+        ws.binaryType = "arraybuffer"; // frames arrive as raw JPEG bytes
 
         ws.onopen = () => {
           if (wsRef.current !== ws) return;
@@ -70,6 +72,10 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
         };
         ws.onclose = () => {
           if (wsRef.current !== ws) return;
+          if (lastFrameUrlRef.current) {
+            URL.revokeObjectURL(lastFrameUrlRef.current);
+            lastFrameUrlRef.current = null;
+          }
           setFrameUrl(null);
           setFocused(false);
           scheduleRetry();
@@ -80,10 +86,18 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
         };
         ws.onmessage = (event) => {
           if (wsRef.current !== ws) return;
+          // Binary message = a screen frame (raw JPEG). Render it via an object
+          // URL and revoke the previous one so these don't leak over a session.
+          if (typeof event.data !== "string") {
+            const url = URL.createObjectURL(new Blob([event.data], { type: "image/jpeg" }));
+            const prev = lastFrameUrlRef.current;
+            lastFrameUrlRef.current = url;
+            setFrameUrl(url);
+            if (prev) URL.revokeObjectURL(prev);
+            return;
+          }
           const msg = JSON.parse(event.data);
-          if (msg.type === "frame") {
-            setFrameUrl(`data:image/jpeg;base64,${msg.data}`);
-          } else if (msg.type === "status") {
+          if (msg.type === "status") {
             if (msg.url) setCurrentUrl(msg.url);
             onStatus?.(msg.loggedIn);
           } else if (msg.type === "error") {
@@ -174,7 +188,22 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
     if (text) send({ type: "insertText", text });
   }
 
+  // Paste the whole clipboard string in one go. Without this, Cmd/Ctrl+V was
+  // caught by handleKeyDown, prevented, and forwarded as a bare "v" — so paste
+  // never happened. This bypasses all of that and sends the text directly.
+  function handlePaste(e) {
+    const text = e.clipboardData?.getData("text");
+    if (text) {
+      e.preventDefault();
+      send({ type: "insertText", text });
+    }
+  }
+
   function handleKeyDown(e) {
+    // Let the browser's own copy/paste/cut/select-all happen locally (paste is
+    // delivered by handlePaste). Forwarding these to the remote and preventing
+    // their default is what blocked pasting.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && ["v", "c", "x", "a"].includes(e.key.toLowerCase())) return;
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
     e.preventDefault();
     send({ type: "keydown", key: e.key });
@@ -234,6 +263,7 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
             aria-label="Keyboard input for the live LinkedIn view"
             className="absolute inset-0 w-full h-full opacity-0 pointer-events-none"
             onInput={handleInput}
+            onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}

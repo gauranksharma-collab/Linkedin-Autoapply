@@ -54,6 +54,29 @@ function attachWsServer(httpServer) {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
     };
 
+    // Screen frames go as raw binary (control messages stay JSON text, so the
+    // client tells them apart by message type). We only let the next frame
+    // through once the socket has drained below this threshold, and drop
+    // whatever arrives while it's still backed up — this is what stops the
+    // stream from lagging further and further behind on a slow link.
+    const FRAME_BUFFER_LIMIT = 192 * 1024;
+    const sendFrame = (buf) =>
+      new Promise((resolve) => {
+        if (ws.readyState !== ws.OPEN) return resolve();
+        if (ws.bufferedAmount > FRAME_BUFFER_LIMIT) {
+          // congested: drop this frame, wait for drain before acking the next
+          const start = Date.now();
+          const poll = setInterval(() => {
+            if (ws.readyState !== ws.OPEN || ws.bufferedAmount <= FRAME_BUFFER_LIMIT || Date.now() - start > 1000) {
+              clearInterval(poll);
+              resolve();
+            }
+          }, 20);
+          return;
+        }
+        ws.send(buf, resolve);
+      });
+
     try {
       const page = await browserPool.getPage(userId);
 
@@ -63,7 +86,7 @@ function attachWsServer(httpServer) {
           .catch((err) => send({ type: "error", message: `Navigation failed: ${err.message}` }));
       }
 
-      cdp = await startScreencast(page, (data) => send({ type: "frame", data }));
+      cdp = await startScreencast(page, sendFrame);
 
       // Report login state on every navigation, so the UI flips to
       // "connected" the moment the user finishes logging in.

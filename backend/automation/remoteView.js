@@ -1,15 +1,37 @@
+// Streams the headless browser's screen to the client over the WebSocket.
+//
+// Two things keep it responsive on a slow/remote link:
+//  1. Frames are raw JPEG bytes (binary WS messages), not base64 inside JSON —
+//     ~33% less to send and no JSON parse per frame.
+//  2. Backpressure: we only acknowledge a CDP frame once the socket has drained,
+//     and we *drop* frames that arrive while it's still congested. CDP won't
+//     produce the next frame until we ack, so the stream self-throttles to
+//     whatever the connection can actually carry instead of piling up lag.
+
+const JPEG_QUALITY = 55;
+const MAX_WIDTH = 1024;
+const MAX_HEIGHT = 640;
+// 1 = every frame. 2 roughly halves server encode cost at a tiny smoothness cost.
+const EVERY_NTH_FRAME = 2;
+
 async function startScreencast(page, onFrame) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Page.startScreencast", {
     format: "jpeg",
-    quality: 60,
-    maxWidth: 1280,
-    maxHeight: 800,
-    everyNthFrame: 1,
+    quality: JPEG_QUALITY,
+    maxWidth: MAX_WIDTH,
+    maxHeight: MAX_HEIGHT,
+    everyNthFrame: EVERY_NTH_FRAME,
   });
 
   cdp.on("Page.screencastFrame", async (frame) => {
-    onFrame(frame.data);
+    // onFrame resolves only when it's OK to request the next frame (socket
+    // drained). Acking after that is what paces CDP to the link speed.
+    try {
+      await onFrame(Buffer.from(frame.data, "base64"));
+    } catch {
+      // client gone / send failed — still ack so the session can continue
+    }
     try {
       await cdp.send("Page.screencastFrameAck", { sessionId: frame.sessionId });
     } catch {
