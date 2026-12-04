@@ -97,7 +97,12 @@ export default function RemoteBrowserView({ onStatus, compact = false }) {
             return;
           }
           const msg = JSON.parse(event.data);
-          if (msg.type === "status") {
+          if (msg.type === "frame") {
+            // Legacy frame format: base64 JPEG inside JSON. Supported so the UI
+            // still renders against an older backend that hasn't shipped binary
+            // frames yet (e.g. mid-deploy). Newer backends send raw binary above.
+            setFrameUrl(`data:image/jpeg;base64,${msg.data}`);
+          } else if (msg.type === "status") {
             if (msg.url) setCurrentUrl(msg.url);
             onStatus?.(msg.loggedIn);
           } else if (msg.type === "error") {
